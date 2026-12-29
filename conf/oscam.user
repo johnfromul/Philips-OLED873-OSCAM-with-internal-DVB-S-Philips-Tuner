@@ -1,0 +1,6 @@
+# oscam.user — local dvbapi user for mtal_dvbapi_bridge
+
+[account]
+user                          = dvbapi
+au                            = 1
+group                         = 1

@@ -1,0 +1,39 @@
+diff --git a/config.h b/config.h
+index be1bd76..5eca9a5 100644
+--- a/config.h
++++ b/config.h
+@@ -16,9 +16,9 @@
+ //#define CS_ANTICASC 1
+ #define WITH_DEBUG 1
+ #define WITH_LB 1
+-//#define CS_CACHEEX 1
++#define CS_CACHEEX 1
+ //#define CS_CACHEEX_AIO 1
+-//#define CW_CYCLE_CHECK 1
++#define CW_CYCLE_CHECK 1
+ //#define LCDSUPPORT 1
+ //#define LEDSUPPORT 1
+ //#define IPV6SUPPORT 1
+@@ -38,7 +38,7 @@
+ //#define MODULE_CONSTCW 1
+ //#define MODULE_PANDORA 1
+ //#define MODULE_GHTTP 1
+-//#define MODULE_SCAM 1
++#define MODULE_SCAM 1
+ //#define MODULE_STREAMRELAY 1
+ 
+ #define WITH_CARDREADER 1
+diff --git a/cscrypt/sha1.c b/cscrypt/sha1.c
+index 1590928..ed30f36 100644
+--- a/cscrypt/sha1.c
++++ b/cscrypt/sha1.c
+@@ -87,7 +87,8 @@ A million repetitions of "a"
+ /* blk0() and blk() perform the initial expand. */
+ /* I got the idea of expanding during the round function from SSLeay */
+ /* FIXME: can we do this in an endian-proof way? */
+-#if __BYTE_ORDER == __BIG_ENDIAN
++#if (defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)) || \
++    (defined(__BYTE_ORDER) && defined(__BIG_ENDIAN) && (__BYTE_ORDER == __BIG_ENDIAN))
+ #define blk0(i) block->l[i]
+ #else
+ #define blk0(i) (block->l[i] = (rol(block->l[i],24)&0xFF00FF00) \

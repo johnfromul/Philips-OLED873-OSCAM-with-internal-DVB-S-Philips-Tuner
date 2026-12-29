@@ -1,0 +1,4 @@
+# Optional service preferences. All rules are inactive by default.
+# Example only
+# P: 0624
+# P: 0500:051910

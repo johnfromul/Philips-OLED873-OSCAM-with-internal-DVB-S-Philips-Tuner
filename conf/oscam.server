@@ -1,0 +1,13 @@
+# Add your own authorized reader privately on the TV.
+# The following example is inactive.
+#
+# [reader]
+# label                         = my_cccam
+# protocol                      = cccam
+# device                        = server.example.com,12000
+# user                          = username
+# password                      = password
+# inactivitytimeout             = 30
+# group                         = 1
+# cccversion                    = 2.3.2
+# ccckeepalive                  = 1
