@@ -14,12 +14,19 @@ adb -s "$TV" shell "su -c '/data/adb/oscam/ctl.sh guard-status'"
 | `health-check` | Return a success or failure status for the current sample |
 | `guard-status` | Show the boot counter, watchdog, session and recent guard events |
 | `stop` | Stop the supervisor and daemons. This interrupts live service. |
-| `start` | Manually launch the daemons |
-| `guard-reset` | Clear the protection history and re-enable a disabled module. Investigate the cause first. |
-| `logs` | Show recent log lines locally. The v1.1 output may contain sensitive data. |
+| `start` | Start both daemons under the shared supervisor. A repeated start checks readiness. |
+| `restart` | Wait for the old supervisor to exit, then start a new supervised session. |
+| `guard-reset` | With the service stopped, clear the protection history and re-enable a disabled module. Investigate the cause first. |
+| `logs` | Show guard events and log line counts. Prior logs can still contain private data. |
 | `dump-pids` | Request a tuner diagnostic snapshot |
 
-**v1.1 limitation.** A manual stop followed by start does not restore the watchdog or the boot session marker. Reboot for full supervision.
+### Supervision in v1.2
+
+The automatic start waits up to 120 seconds for Android and another 10 seconds for TV services. The first health decision comes after 60 seconds. A successful sample clears the boot counter. During normal operation the service checks every 30 seconds. Three consecutive failures while awake stop the daemons and disable autostart.
+
+The bridge writes its heartbeat every five seconds. The permitted age is 45 seconds. Standby pauses automatic checks. Wake or an unexpected sampling gap starts a 60-second grace period. A manual health check still reports current conditions. An unknown power state defers automatic decisions.
+
+Manual start waits up to 15 seconds for initial readiness. The separate 60-second observation still applies. A manual stop lasts until the next start or reboot. Resetting the guard discards its history and does not start the service automatically.
 
 ## Runtime paths
 

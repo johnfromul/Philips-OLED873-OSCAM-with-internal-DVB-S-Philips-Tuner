@@ -2,15 +2,18 @@
 
 A native ARMv7 bridge for the **Philips 65OLED873/12**, its internal DVB-S tuner and the original **Philips Play TV** application. The TV continues to tune channels and play picture and sound. A Magisk module starts OSCam and the MediaTek bridge after Android boots and supervises them across standby.
 
-**Hardware-tested baseline · 29 December 2026.** The owner reported smooth picture and sound, standby and wake, and a successful reboot. The installed executables and scripts match the v1.1 release.
+**Two validation levels.** The owner confirmed smooth picture and sound, standby, wake and reboot on **v1.1**. The **v1.2** release passed local regression and ARM virtual-machine tests. A physical TV test of v1.2 is still pending.
 
 ## Bridge builds
 
-**Privacy notice.** This historical build writes sensitive values and reader identifiers to the bridge log. Port 9001 listens on all IPv4 interfaces. Treat logs as private and restrict network access.
+| Release | What changed | Evidence |
+| --- | --- | --- |
+| [v1.2](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.2) | Loopback-only DVBAPI, suspend-aware heartbeat, supervised manual restart and reduced logging | 12 regression tests and an ARM VM with a simulated idle tuner |
+| [v1.1](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.1) | Original Magisk startup, boot guard and native bridge | Owner-tested playback on the OLED873. Sensitive logging and a wildcard listener are known limitations. |
 
-[Download the v1.1 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.1/oscam_tpm171e_magisk_v1.1.zip) · [ARMv7 runtime bundle](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.1/Philips-OLED873-v1.1-armeabi-v7a.tar.gz) · [SHA-256 checksums](docs/v1.1-SHA256SUMS) · [Release history](docs/bridge-versions.md)
+[English v1.2 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2-en.zip) · [Original VM-tested ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip) · [ARMv7 runtime bundle](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/Philips-OLED873-v1.2-armeabi-v7a.tar.gz) · [SHA-256 checksums](docs/v1.2-SHA256SUMS) · [Release history](docs/bridge-versions.md)
 
-The Magisk ZIP includes both executables, the control script and the configuration templates. For a standard installation, **download only the Magisk ZIP**. The runtime bundle contains the bare executables and control script for inspection or comparison. GitHub's automatic source archives are for developers.
+The Magisk ZIP includes both executables, the control script and the configuration templates. For a standard installation, **choose one Magisk ZIP**. The runtime bundle contains the bare executables and control script for inspection or comparison. GitHub's automatic source archives are for developers.
 
 ## Target platform
 
@@ -66,15 +69,16 @@ The bridge follows the main live session, including programme and audio changes.
 | [conf/](conf/) | Stock templates with no active reader |
 | [patches/](patches/) | Local differences from pinned OSCam revision 12099 |
 | [tools/](tools/) | Android cross-build and release packaging |
+| [tests/](tests/) | Offline regression suite and QEMU integration harness |
 | [docs/](docs/) | Setup, firmware, architecture, validation and recovery |
 
 ## Quick host build
 
-On Apple Silicon macOS with Android NDK r30, Python 3 and GitHub CLI, run these commands from a checkout of v1.1.
+On Apple Silicon macOS with Android NDK r30, Python 3 and GitHub CLI, run these commands from a checkout of v1.2.
 
 ```sh
 mkdir -p build/downloads
-gh release download v1.1 --dir build/downloads
+gh release download v1.2 --dir build/downloads
 (cd build/downloads && shasum -a 256 -c SHA256SUMS)
 cp build/downloads/oscam bin/oscam
 chmod 755 bin/oscam
@@ -85,7 +89,7 @@ python3 tools/build.py
 
 ## Configuration and access
 
-WebIf uses `http://TV_IP:8888/`. The stock template permits loopback and broad private LAN ranges and sets no WebIf password. Review access controls and configure authentication before use on a shared network. Keep the service off the public internet. The module preserves existing WebIf settings. The bridge connects via localhost, but the original listener also accepts traffic on other IPv4 interfaces.
+WebIf uses `http://TV_IP:8888/`. The stock template permits loopback and broad private LAN ranges and sets no WebIf password. Review access controls and configure authentication before use on a shared network. Keep the service off the public internet. The module preserves existing WebIf settings. v1.2 limits the internal DVBAPI listener to 127.0.0.1:9001.
 
 ## License and provenance
 

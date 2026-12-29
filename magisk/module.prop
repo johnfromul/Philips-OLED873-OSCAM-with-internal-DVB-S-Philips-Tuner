@@ -1,6 +1,6 @@
 id=oscam_tpm171e
 name=OSCam + MTAL dvbapi Bridge (Philips 65OLED873/12 TPM171E)
-version=v1.1
-versionCode=2
+version=v1.2
+versionCode=3
 author=OscamTPM171E
-description=Runs native 32-bit ARM OSCam 2.26.12 (WebIf :8888, dvbapi :9001) and mtal_dvbapi_bridge (/dev/mtal) on Philips MT5891 without touching /system or /vendor. Includes 60s soak anti-bootloop, unexpected-reboot history guard, and standby-aware health watchdog.
+description=Philips TPM171E / MT5891. OSCam 2.26.12-12099, WebIf :8888, local dvbapi 127.0.0.1:9001. Suspend-aware health checks, supervised manual start and boot protection.

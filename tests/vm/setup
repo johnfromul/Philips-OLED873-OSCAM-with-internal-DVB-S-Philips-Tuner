@@ -1,0 +1,22 @@
+[ -f /test-vm-only ] && [ ! -e /dev/mtal ] || exit 78
+BB=/data/adb/magisk/busybox
+export ASH_STANDALONE=1 BOOTMODE=true API=26
+export MODPATH=/data/adb/modules/oscam_tpm171e
+export BASE=/data/adb/oscam
+export CTL=$BASE/ctl.sh
+ui_print() { echo "$*"; }
+abort() { echo "ABORT: $*"; exit 91; }
+set_perm() { chmod "$4" "$1"; }
+unzip -qo /pkg.zip -d "$MODPATH" || exit 1
+chmod 0644 "$MODPATH"/*sh "$MODPATH"/bin/*
+. "$MODPATH/customize.sh"
+rm -f "$MODPATH/customize.sh"
+[ ! -e "$BASE" ] || exit 2
+mkdir -p "$BASE/conf"
+cp /old.conf "$BASE/conf/oscam.conf"
+echo "# Test sentinel" > "$BASE/conf/oscam.server"
+cp "$MODPATH/conf/oscam.user" "$BASE/conf/oscam.user"
+echo "# User sentinel" >> "$BASE/conf/oscam.user"
+echo "# Preference sentinel" > "$BASE/conf/oscam.dvbapi"
+"$BB" sh "$MODPATH/post-fs-data.sh"
+"$BB" sh "$MODPATH/service.sh" &

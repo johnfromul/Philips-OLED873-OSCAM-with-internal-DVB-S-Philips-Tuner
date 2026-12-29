@@ -1,263 +1,153 @@
 #!/system/bin/sh
-# service.sh — Starts OSCam + mtal_dvbapi_bridge AFTER clean Android boot,
-# clears boot_attempts ONLY after 60s healthy soak, and runs a standby-aware
-# fail-safe health monitor (no infinite respawn loops).
-
+# Magisk late_start and "ctl.sh start" both run this supervisor in BusyBox ash.
 MODDIR=${0%/*}
-OSCAM_DIR="/data/adb/oscam"
-STATE_DIR="$OSCAM_DIR/state"
-OSCAM_BIN="$OSCAM_DIR/bin/oscam"
-BRIDGE_BIN="$OSCAM_DIR/bin/mtal_dvbapi_bridge"
-CONF_DIR="$OSCAM_DIR/conf"
-TMP_DIR="$OSCAM_DIR/tmp"
+ORIGIN=service
+. "$MODDIR/common.sh" || exit 1
+. "$MODDIR/deploy.sh" || exit 1
 
-COUNT_FILE="$MODDIR/boot_attempts"
-SESSION_FILE="$STATE_DIR/session.active"
-CLEAN_FILE="$STATE_DIR/clean_shutdown"
-MANUAL_STOP_FILE="$STATE_DIR/manual_stop"
-WATCHDOG_PID_FILE="/dev/.oscam_watchdog.pid"
-HB_FILE="/dev/.oscam_bridge_hb"
-GUARD_LOG="$OSCAM_DIR/guard.log"
-
-mkdir -p "$TMP_DIR" "$STATE_DIR"
-
-guard_log() {
-    if [ -f "$GUARD_LOG" ]; then
-        SZ=$(wc -c < "$GUARD_LOG" 2>/dev/null)
-        case "$SZ" in ''|*[!0-9]*) SZ=0 ;; esac
-        if [ "$SZ" -ge 65536 ]; then
-            mv -f "$GUARD_LOG" "${GUARD_LOG}.prev" 2>/dev/null
-        fi
+clean_stop() {
+    trap '' TERM INT HUP
+    if [ -n "$SLEEP_PID" ]; then
+        kill "$SLEEP_PID" 2>/dev/null || :
+        wait "$SLEEP_PID" 2>/dev/null || :
+        SLEEP_PID=
     fi
-    echo "[$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)] [service] $*" >> "$GUARD_LOG"
+    guard_log "Orderly stop ($1)"
+    if stop_daemons; then
+        mark_clean
+        exit 0
+    fi
+    guard_log "Stop incomplete; preserving session marker"
+    rm -f "$WATCHDOG_PID_FILE"
+    exit 1
 }
 
-get_mono_sec() {
-    read _UP _REST < /proc/uptime 2>/dev/null
-    echo "${_UP%%.*}"
+check_stop() {
+    if [ -f "$MANUAL_STOP_FILE" ] || disabled; then clean_stop requested; fi
+    if [ -n "$(getprop sys.shutdown.requested 2>/dev/null)" ]; then clean_stop shutdown; fi
 }
 
-stop_daemons() {
-    for p in $(pidof mtal_dvbapi_bridge 2>/dev/null); do kill "$p" 2>/dev/null; done
-    for p in $(pidof oscam 2>/dev/null); do kill "$p" 2>/dev/null; done
-    sleep 2
-    for p in $(pidof mtal_dvbapi_bridge 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
-    for p in $(pidof oscam 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
-    rm -f "$HB_FILE"
+# In ash, "sleep N 9>&- &" saves FD 9 on FD 10 for the builtin's lifetime.
+# Close it permanently in the child before sleeping. Keep the parent interruptible.
+SLEEP_PID=
+pause_for() {
+    (exec 9>&-; exec /data/adb/magisk/busybox sleep "$1") &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID"
+    SLEEP_PID=
+    check_stop
 }
 
-on_clean_shutdown() {
-    guard_log "Clean shutdown signal received — stopping services and clearing active session marker"
-    stop_daemons
-    rm -f "$SESSION_FILE" "$WATCHDOG_PID_FILE"
-    touch "$CLEAN_FILE"
+fail_start() {
+    guard_log "Startup failed ($1); retaining boot_attempts"
+    stop_daemons && rm -f "$SESSION_FILE"
+    rm -f "$WATCHDOG_PID_FILE"
     sync
-    exit 0
+    exit 1
 }
 
-trap 'on_clean_shutdown' TERM INT HUP
+disabled && exit 0
+[ ! -f "$MANUAL_STOP_FILE" ] || exit 0
+mkdir -p "$STATE_DIR" || exit 1
+# Exactly one supervisor. Do not pass its lock to daemonized children.
+exec 9>"$WATCHDOG_LOCK" || exit 1
+flock -n 9 || exit 0
+trap 'flock -u 9' EXIT
+disabled && exit 0
+[ ! -f "$MANUAL_STOP_FILE" ] || exit 0
+if daemons_running; then
+    guard_log "Existing unsupervised processes; use ctl.sh restart"
+    exit 1
+fi
+trap 'clean_stop signal' TERM INT HUP
+echo "$$" > "$WATCHDOG_PID_FILE" || exit 1
+check_stop
 
-# Check real health of both OSCam and mtal_dvbapi_bridge (not just PID!)
-# Sets HEALTH_ERR to empty string if healthy, or reason string if unhealthy.
-check_health() {
-    HEALTH_ERR=""
-    if ! pidof oscam >/dev/null 2>&1; then
-        HEALTH_ERR="oscam process not running"
-        return 1
-    fi
-    if ! grep -q ':2329 .* 0A ' /proc/net/tcp 2>/dev/null; then
-        HEALTH_ERR="oscam dvbapi port 9001 not listening"
-        return 1
-    fi
-    if ! grep -q ':22B8 .* 0A ' /proc/net/tcp 2>/dev/null; then
-        HEALTH_ERR="oscam webif port 8888 not listening"
-        return 1
-    fi
-    if ! pidof mtal_dvbapi_bridge >/dev/null 2>&1; then
-        HEALTH_ERR="mtal_dvbapi_bridge process not running"
-        return 1
-    fi
-    if [ ! -f "$HB_FILE" ]; then
-        HEALTH_ERR="bridge RAM heartbeat file missing"
-        return 1
-    fi
-    read HB_MONO HB_PID HB_CONN < "$HB_FILE" 2>/dev/null
-    case "$HB_MONO" in ''|*[!0-9]*) HEALTH_ERR="bridge heartbeat corrupt"; return 1 ;; esac
-    NOW_M=$(get_mono_sec)
-    case "$NOW_M" in ''|*[!0-9]*) return 0 ;; esac
-    AGE=$((NOW_M - HB_MONO))
-    if [ "$AGE" -gt 45 ]; then
-        HEALTH_ERR="bridge frozen (heartbeat stale ${AGE}s > 45s)"
-        return 1
-    fi
-    if [ "$HB_CONN" != "1" ]; then
-        HEALTH_ERR="bridge disconnected from OSCam dvbapi"
-        return 1
-    fi
-    return 0
-}
-
-# Returns:
-#   "awake"   — TV screen ON and Awake
-#   "standby" — TV asleep / dozing / display OFF
-#   "unknown" — dumpsys power unavailable / busy
-get_power_state() {
-    PWR=$(dumpsys power 2>/dev/null | grep -E 'mWakefulness=|Display Power:' | head -n 4)
-    if [ -z "$PWR" ]; then
-        echo "unknown"
-        return
-    fi
-    case "$PWR" in
-        *mWakefulness=Awake*state=ON*|*state=ON*mWakefulness=Awake*)
-            echo "awake"
-            ;;
-        *mWakefulness=Asleep*|*mWakefulness=Dozing*|*mWakefulness=Dreaming*|*state=OFF*|*state=DOZE*)
-            echo "standby"
-            ;;
-        *)
-            echo "unknown"
-            ;;
-    esac
-}
-
-# Abort if module disabled
-if [ -f "$MODDIR/disable" ]; then
-    exit 0
+if [ "$1" != manual ]; then
+    i=0
+    while [ "$(getprop sys.boot_completed)" != 1 ]; do
+        [ "$i" -lt 120 ] || fail_start "Android boot timeout"
+        pause_for 1
+        i=$((i+1))
+    done
+    pause_for 10
 fi
 
-# 1. Wait for clean Android boot completion (max 120s)
-i=0
-while [ "$i" -lt 120 ]; do
-    if [ "$(getprop sys.boot_completed)" = "1" ]; then
-        break
-    fi
-    sleep 1
-    i=$((i + 1))
-done
-
-if [ "$(getprop sys.boot_completed)" != "1" ]; then
-    guard_log "Android boot did not complete within 120s — aborting service start"
-    exit 0
-fi
-
-# 2. Let TV services (dtv_svc / playtv) settle
-sleep 10
-if [ -f "$MODDIR/disable" ]; then
-    exit 0
-fi
-
-rm -f "$MANUAL_STOP_FILE" "$CLEAN_FILE" "$HB_FILE"
-echo "$$" > "$WATCHDOG_PID_FILE"
-
-# Mark active session BEFORE starting daemons (detects delayed crashes on next boot)
-BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-NOW_EPOCH=$(date +%s 2>/dev/null)
-echo "$BOOT_ID ${NOW_EPOCH:-0}" > "$SESSION_FILE"
+deploy || fail_start "package, install or oscam.conf validation"
+check_stop
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id) || fail_start "boot ID"
+[ -n "$BOOT_ID" ] || fail_start "empty boot ID"
+rm -f "$HB_FILE" "$CLEAN_FILE"
+echo "$BOOT_ID $(date +%s)" > "$SESSION_FILE.new" &&
+    mv -f "$SESSION_FILE.new" "$SESSION_FILE" || fail_start "session marker"
 sync
 
-# 3. Start daemons once (no respawn loops)
-if [ -x "$OSCAM_BIN" ] && ! pidof oscam >/dev/null 2>&1; then
-    "$OSCAM_BIN" -b -c "$CONF_DIR" -t "$TMP_DIR"
-    sleep 2
-fi
+"$OSCAM_BIN" -b -c "$CONF_DIR" -t "$TMP_DIR" 9>&- || fail_start "OSCam launch"
+pause_for 2
+"$BRIDGE_BIN" --daemon --host 127.0.0.1 --port 9001 \
+    --log "$OSCAM_DIR/bridge.log" --max-log-kb 512 \
+    --heartbeat "$HB_FILE" --session-marker "$SESSION_FILE" 9>&- || fail_start "bridge launch"
 
-if [ -x "$BRIDGE_BIN" ] && ! pidof mtal_dvbapi_bridge >/dev/null 2>&1; then
-    "$BRIDGE_BIN" --daemon --host 127.0.0.1 --port 9001 \
-        --log "$OSCAM_DIR/bridge.log" --max-log-kb 512 \
-        --heartbeat "$HB_FILE" --session-marker "$SESSION_FILE"
-fi
-
-guard_log "Daemons started (boot_id=$BOOT_ID) — entering 60s soak window"
-
-# 4. 60s soak window (in 10s slices so clean shutdown signals are handled promptly)
-s=0
-while [ "$s" -lt 6 ]; do
-    sleep 10
-    if [ -f "$MANUAL_STOP_FILE" ] || [ -f "$MODDIR/disable" ]; then
-        rm -f "$SESSION_FILE" "$WATCHDOG_PID_FILE"
-        exit 0
-    fi
-    s=$((s + 1))
-done
-
-if check_health; then
-    rm -f "$COUNT_FILE"
-    sync
-    guard_log "60s post-start soak PASSED — boot_attempts cleared; entering standby-aware monitor"
-else
-    guard_log "60s post-start soak FAILED ($HEALTH_ERR) — stopping daemons (boot_attempts retained)"
-    stop_daemons
-    rm -f "$SESSION_FILE" "$WATCHDOG_PID_FILE"
-    sync
-    exit 0
-fi
-
-# 5. Standby-aware health monitor loop (30s interval, fail-safe disable on 3 strikes)
-WAS_ASLEEP=0
-WAKE_GRACE_UNTIL=0
+guard_log "v1.2 ${1:-boot} start; 60s initial observation"
+SOAK=1
+ASLEEP=0
 STRIKES=0
+NEXT_CHECK=0
+INTERVAL=10
+LAST=$(boot_seconds) || fail_start "uptime"
+READY=$((LAST+60))
 
 while true; do
-    sleep 30
-
-    # Stop monitoring if manually stopped or disabled
-    if [ -f "$MANUAL_STOP_FILE" ] || [ -f "$MODDIR/disable" ]; then
-        rm -f "$WATCHDOG_PID_FILE"
-        exit 0
-    fi
-
-    # Check if Android initiated clean shutdown
-    SHUTDOWN_REQ=$(getprop sys.shutdown.requested 2>/dev/null)
-    if [ -n "$SHUTDOWN_REQ" ]; then
-        on_clean_shutdown
-    fi
-
-    PSTATE=$(get_power_state)
-    NOW_M=$(get_mono_sec)
-    case "$NOW_M" in ''|*[!0-9]*) NOW_M=0 ;; esac
-
-    if [ "$PSTATE" = "standby" ]; then
-        if [ "$WAS_ASLEEP" -eq 0 ]; then
-            WAS_ASLEEP=1
-            STRIKES=0
-            guard_log "TV entered standby — pausing health checks"
+    pause_for "$INTERVAL"
+    STATE=$(power_state)
+    NOW=$(boot_seconds) || continue
+    GAP=$((NOW-LAST))
+    LAST=$NOW
+    if [ "$STATE" = standby ]; then
+        if [ "$ASLEEP" = 0 ]; then
+            guard_log "Standby; health checks paused"
+            ASLEEP=1
         fi
-        continue
-    fi
-
-    if [ "$PSTATE" = "unknown" ]; then
-        # System busy or dumpsys temporarily unavailable — do not false-alarm
-        continue
-    fi
-
-    # TV is awake
-    if [ "$WAS_ASLEEP" -eq 1 ]; then
-        WAS_ASLEEP=0
         STRIKES=0
-        WAKE_GRACE_UNTIL=$((NOW_M + 60))
-        guard_log "TV woke from standby — 60s grace window before resuming health checks"
+        INTERVAL=30
         continue
     fi
-
-    if [ "$NOW_M" -lt "$WAKE_GRACE_UNTIL" ]; then
+    # Deep suspend may occur entirely between two dumpsys samples.
+    if [ "$ASLEEP" = 1 ] || [ "$GAP" -gt $((INTERVAL+15)) ]; then
+        NEXT_CHECK=$((NOW+60))
+        ASLEEP=0
+        STRIKES=0
+        guard_log "Wake or sampling gap; 60s grace"
+    fi
+    if [ "$STATE" = unknown ]; then
+        STRIKES=0
         continue
     fi
-
+    [ "$NOW" -ge "$NEXT_CHECK" ] && [ "$NOW" -ge "$READY" ] || continue
     if check_health; then
-        if [ "$STRIKES" -gt 0 ]; then
-            guard_log "Health recovered after $STRIKES strike(s)"
-            STRIKES=0
-        fi
-    else
-        STRIKES=$((STRIKES + 1))
-        guard_log "Health check strike $STRIKES/3: $HEALTH_ERR"
-        if [ "$STRIKES" -ge 3 ]; then
-            guard_log "FAIL-SAFE DISABLE: 3 consecutive health failures ($HEALTH_ERR) — stopping services and disabling autostart"
-            stop_daemons
-            rm -f "$SESSION_FILE" "$WATCHDOG_PID_FILE"
-            touch "$MODDIR/disable"
+        if [ "$SOAK" = 1 ]; then
+            rm -f "$COUNT_FILE"
             sync
-            exit 0
+            guard_log "60s soak PASSED; monitoring active"
+            INTERVAL=30
+            SOAK=0
+        elif [ "$STRIKES" -gt 0 ]; then
+            guard_log "Health recovered after $STRIKES strike(s)"
         fi
+        STRIKES=0
+        continue
+    fi
+
+    check_stop
+    if [ "$SOAK" = 1 ]; then fail_start "60s soak: $HEALTH_ERR"; fi
+    STRIKES=$((STRIKES+1))
+    guard_log "Health strike $STRIKES/3: $HEALTH_ERR"
+    if [ "$STRIKES" -ge 3 ]; then
+        guard_log "FAIL-SAFE DISABLE: $HEALTH_ERR"
+        touch "$MODDIR/disable" || guard_log "Could not disable module"
+        stop_daemons && rm -f "$SESSION_FILE"
+        rm -f "$WATCHDOG_PID_FILE"
+        sync
+        exit 1
     fi
 done

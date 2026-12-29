@@ -191,6 +191,8 @@ static int g_verbose = 0;
 static const char* g_log_path = NULL;
 static size_t g_max_log_bytes = 512 * 1024;
 static FILE* g_log_fp = NULL;
+/* Both the main loop and the MTAL callback can log during rotation. */
+static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_sock_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -237,10 +239,13 @@ static void log_open(const char* path, size_t max_kb) {
 }
 
 static void log_close(void) {
+    pthread_mutex_lock(&g_log_lock);
     if (g_log_fp) { fclose(g_log_fp); g_log_fp = NULL; }
+    pthread_mutex_unlock(&g_log_lock);
 }
 
 static void log_msg(const char* lvl, const char* fmt, ...) {
+    pthread_mutex_lock(&g_log_lock);
     log_rotate_if_needed();
     FILE* out = g_log_fp ? g_log_fp : stdout;
     struct timespec ts;
@@ -255,6 +260,7 @@ static void log_msg(const char* lvl, const char* fmt, ...) {
     va_end(ap);
     fprintf(out, "\n");
     fflush(out);
+    pthread_mutex_unlock(&g_log_lock);
 }
 
 #define LOGI(...) log_msg("INFO", __VA_ARGS__)
@@ -966,10 +972,7 @@ static void mtal_apply_cw(uint32_t index, uint32_t parity, const uint8_t cw[8]) 
     }
 
     int rc = g_mtal.set_dvb_key(kidx, fgEven, k);
-    LOGI("CA_SET_DESCR: keyIdx=%u parity=%s(fgEven=%d) mode=%d cw=%02x%02x%02x%02x%02x%02x%02x%02x -> %02x%02x%02x%02x%02x%02x%02x%02x (rc=%d)",
-         kidx, (parity == 0) ? "EVEN" : "ODD ", fgEven, g_cw_mode,
-         cw[0], cw[1], cw[2], cw[3], cw[4], cw[5], cw[6], cw[7],
-         k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], rc);
+    LOGI("CA_SET_DESCR: rc=%d", rc);
 
     /* Ensure all currently scrambled ES PIDs for this channel are bound to keyIdx */
     if (g_pid_key_map_cnt == 0 && g_cur_chan.active) {
@@ -1106,20 +1109,17 @@ static int dvbapi_handle_incoming(int fd) {
             if (recv_exact(fd, hdr, sizeof(hdr), 1000) != 0) return -1;
             uint16_t sid = rd_be16(hdr), caid = rd_be16(hdr + 2), pid = rd_be16(hdr + 4);
             uint32_t ecmtime = rd_be32(hdr + 10);
-            char strs[4][64];
-            memset(strs, 0, sizeof(strs));
+            /* Consume the metadata but never persist reader/source identifiers. */
             for (int s = 0; s < 4; ++s) {
                 uint8_t sl = 0;
                 if (recv_exact(fd, &sl, 1, 1000) != 0) return -1;
                 uint8_t tmp[256];
                 if (sl > 0 && recv_exact(fd, tmp, sl, 1000) != 0) return -1;
-                size_t cp = (sl < 63) ? sl : 63;
-                memcpy(strs[s], tmp, cp);
             }
             uint8_t hops = 0;
             if (recv_exact(fd, &hops, 1, 1000) != 0) return -1;
-            LOGI("ECM_INFO: sid=0x%04x caid=%04x pid=0x%04x time=%ums reader=%s (%s) hops=%u",
-                 sid, caid, pid, ecmtime, strs[1], strs[0], hops);
+            LOGI("ECM_INFO: sid=0x%04x caid=%04x pid=0x%04x time=%ums hops=%u",
+                 sid, caid, pid, ecmtime, hops);
             break;
         }
         default:
@@ -1349,28 +1349,31 @@ static void scan_live_channel(void) {
 
 static const char* g_hb_path      = NULL;
 static const char* g_session_path = NULL;
-static time_t      g_last_hb_mono = 0;
+static time_t      g_last_hb_boot = 0;
 
 static void write_heartbeat(int force) {
     if (!g_hb_path || !g_hb_path[0]) return;
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
-    if (!force && (ts.tv_sec - g_last_hb_mono) < 5) return;
-    g_last_hb_mono = ts.tv_sec;
+    /* /proc/uptime (service.sh and ctl.sh) includes time spent in suspend. */
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return;
+    if (!force && (ts.tv_sec - g_last_hb_boot) < 5) return;
 
     char tmp_path[512];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", g_hb_path);
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return;
+    int len = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", g_hb_path);
+    if (len <= 0 || (size_t)len >= sizeof(tmp_path)) return;
     char buf[64];
     int n = snprintf(buf, sizeof(buf), "%ld %d %d\n",
                      (long)ts.tv_sec, (int)getpid(), (g_dvbapi_fd >= 0) ? 1 : 0);
-    if (n > 0) {
-        ssize_t wr = write(fd, buf, (size_t)n);
-        (void)wr;
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return;
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    ssize_t wr;
+    do { wr = write(fd, buf, (size_t)n); } while (wr < 0 && errno == EINTR);
+    if (close(fd) != 0 || wr != n || rename(tmp_path, g_hb_path) != 0) {
+        (void)unlink(tmp_path);
+        return;
     }
-    close(fd);
-    (void)rename(tmp_path, g_hb_path);
+    g_last_hb_boot = ts.tv_sec;
 }
 
 static void daemonize_early(void) {
@@ -1388,6 +1391,7 @@ static void daemonize_early(void) {
 }
 
 int main(int argc, char** argv) {
+    umask(0077);
     const char* host       = "127.0.0.1";
     uint16_t    port       = 9001;
     const char* log_path   = NULL;
@@ -1434,7 +1438,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    LOGI("=== mtal_dvbapi_bridge v2 starting (OSCam %s:%u, max_log=%zuKB, hb=%s) ===",
+    LOGI("=== mtal_dvbapi_bridge v1.2 starting (dvbapi v2, OSCam %s:%u, max_log=%zuKB, hb=%s) ===",
          host, port, g_max_log_bytes / 1024, g_hb_path ? g_hb_path : "off");
     write_heartbeat(1);
 
@@ -1480,6 +1484,7 @@ int main(int argc, char** argv) {
                 close(g_dvbapi_fd);
                 g_dvbapi_fd = -1;
                 pthread_mutex_unlock(&g_sock_lock);
+                write_heartbeat(1);
                 g_capmt_sent = 0;
                 continue;
             }
@@ -1489,6 +1494,7 @@ int main(int argc, char** argv) {
             close(g_dvbapi_fd);
             g_dvbapi_fd = -1;
             pthread_mutex_unlock(&g_sock_lock);
+            write_heartbeat(1);
             g_capmt_sent = 0;
             continue;
         }

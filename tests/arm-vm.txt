@@ -1,0 +1,69 @@
+Linux (none) 6.12.38-android16-5-gbb9513914902-ab13996879-4k #1 SMP PREEMPT Mon Aug 25 21:58:46 UTC 2025 armv8l Android
+- OSCam TPM171E v1.2 verified. Reboot to activate.
+- WebIf :8888 unchanged. Local dvbapi 127.0.0.1:9001.
+- Preserving readers and accounts. Only [dvbapi] serverip is migrated.
+PASS: 60s soak PASSED
+OSCam: 144 143
+Bridge: 158
+TCP LISTEN 00000000:22B8
+TCP LISTEN 0100007F:2329
+HEALTHY (hb_age=2s bridge=158 watchdog=92 power=awake)
+Supervisor active (PID 92). See guard-status for the 60s check.
+Stop the service first and check for pending removal
+PASS: Standby; health checks paused
+UNHEALTHY: heartbeat age out of range (51s)
+PASS: 60s grace
+HEALTHY (hb_age=3s bridge=158 watchdog=92 power=awake)
+PASS: standby, recovery and grace
+PASS: Health strike 1/3
+PASS: Health strike 2/3
+PASS: FAIL-SAFE DISABLE
+Disabled or pending removal; see guard-status
+Autostart ENABLED
+Watchdog stopped
+Boot attempts: 0
+Unclean streak: 0
+[2026-12-29 14:51:35] [service] Restricted [dvbapi] serverip to 127.0.0.1; original oscam.conf saved locally
+[2026-12-29 14:51:37] [service] v1.2 boot start; 60s initial observation
+[2026-12-29 14:52:38] [service] 60s soak PASSED; monitoring active
+[2026-12-29 14:53:08] [service] Standby; health checks paused
+[2026-12-29 14:54:08] [service] Wake or sampling gap; 60s grace
+[2026-12-29 14:55:38] [service] Health strike 1/3: heartbeat missing
+[2026-12-29 14:56:09] [service] Health strike 2/3: heartbeat missing
+[2026-12-29 14:56:39] [service] Health strike 3/3: heartbeat missing
+[2026-12-29 14:56:39] [service] FAIL-SAFE DISABLE: heartbeat missing
+[2026-12-29 14:56:49] [ctl] Guard manually reset; ready for start or reboot
+Supervisor active (PID 610). See guard-status for the 60s check.
+Stopped
+Supervisor active (PID 732). See guard-status for the 60s check.
+HEALTHY (hb_age=0s bridge=787 watchdog=732 power=awake)
+Stopped
+Autostart ENABLED
+Watchdog stopped
+Manual stop until start or reboot
+Boot attempts: 0
+Unclean streak: 0
+[2026-12-29 14:51:35] [service] Restricted [dvbapi] serverip to 127.0.0.1; original oscam.conf saved locally
+[2026-12-29 14:51:37] [service] v1.2 boot start; 60s initial observation
+[2026-12-29 14:52:38] [service] 60s soak PASSED; monitoring active
+[2026-12-29 14:53:08] [service] Standby; health checks paused
+[2026-12-29 14:54:08] [service] Wake or sampling gap; 60s grace
+[2026-12-29 14:55:38] [service] Health strike 1/3: heartbeat missing
+[2026-12-29 14:56:09] [service] Health strike 2/3: heartbeat missing
+[2026-12-29 14:56:39] [service] Health strike 3/3: heartbeat missing
+[2026-12-29 14:56:39] [service] FAIL-SAFE DISABLE: heartbeat missing
+[2026-12-29 14:56:49] [ctl] Guard manually reset; ready for start or reboot
+[2026-12-29 14:56:52] [service] v1.2 manual start; 60s initial observation
+[2026-12-29 14:56:53] [service] Orderly stop (signal)
+[2026-12-29 14:56:58] [service] v1.2 manual start; 60s initial observation
+[2026-12-29 14:56:58] [service] Orderly stop (signal)
+PASS: stop, guard reset, start and restart
+PASS: 60s soak PASSED
+HEALTHY (hb_age=1s bridge=956 watchdog=884 power=awake)
+Stopped
+Fresh stop took 2s
+PASS: fresh installation
+PASS: damaged archive payload blocked
+PASS: all VM scenarios
+TEST RESULT 0
+[  416.476042][    T1] sysrq: Resetting

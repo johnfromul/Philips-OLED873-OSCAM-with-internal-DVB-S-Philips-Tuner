@@ -1,141 +1,123 @@
 #!/system/bin/sh
-# ctl.sh — Control, diagnostics & fail-safe guard helper for /data/adb/oscam
+# Use the same BusyBox ash and applets as Magisk's boot scripts, also over ADB.
+BB=/data/adb/magisk/busybox
+if [ "$1" != --ash ]; then
+    export ASH_STANDALONE=1
+    exec "$BB" sh "$0" --ash "$@"
+fi
+shift
+MODDIR=/data/adb/modules/oscam_tpm171e
+ORIGIN=ctl
+. "$MODDIR/common.sh" || exit 1
 
-OSCAM_DIR="/data/adb/oscam"
-STATE_DIR="$OSCAM_DIR/state"
-MODDIR="/data/adb/modules/oscam_tpm171e"
-OSCAM_BIN="$OSCAM_DIR/bin/oscam"
-BRIDGE_BIN="$OSCAM_DIR/bin/mtal_dvbapi_bridge"
-CONF_DIR="$OSCAM_DIR/conf"
-TMP_DIR="$OSCAM_DIR/tmp"
-HB_FILE="/dev/.oscam_bridge_hb"
-WATCHDOG_PID_FILE="/dev/.oscam_watchdog.pid"
-SESSION_FILE="$STATE_DIR/session.active"
-CLEAN_FILE="$STATE_DIR/clean_shutdown"
-MANUAL_STOP_FILE="$STATE_DIR/manual_stop"
-STREAK_FILE="$STATE_DIR/unclean_streak"
-HIST_FILE="$STATE_DIR/unclean_reboots.log"
-GUARD_LOG="$OSCAM_DIR/guard.log"
+health() {
+    if ! check_health; then
+        echo "UNHEALTHY: $HEALTH_ERR"
+    elif ! watchdog_alive; then
+        echo "UNHEALTHY: supervisor missing"
+    elif [ ! -s "$SESSION_FILE" ]; then
+        echo "UNHEALTHY: active session missing"
+    else
+        echo "HEALTHY (hb_age=${AGE}s bridge=$HB_PID watchdog=$WPID power=$(power_state))"
+        return 0
+    fi
+    return 1
+}
 
-get_mono_sec() {
-    read _UP _REST < /proc/uptime 2>/dev/null
-    echo "${_UP%%.*}"
+status() {
+    echo "OSCam: $(owned_pids "$OSCAM_BIN" | tr '\n' ' ')"
+    echo "Bridge: $(owned_pids "$BRIDGE_BIN")"
+    awk '$4=="0A" && $2 ~ /:(2329|22B8)$/ {print "TCP LISTEN", $2}' /proc/net/tcp
+    health
+}
+
+guard_status() {
+    if disabled; then echo "Autostart DISABLED"; else echo "Autostart ENABLED"; fi
+    if watchdog_alive; then echo "Watchdog PID $WPID"; else echo "Watchdog stopped"; fi
+    [ ! -f "$MANUAL_STOP_FILE" ] || echo "Manual stop until start or reboot"
+    echo "Boot attempts: $(cat "$COUNT_FILE" 2>/dev/null || echo 0)"
+    echo "Unclean streak: $(cat "$STREAK_FILE" 2>/dev/null || echo 0)"
+    [ ! -s "$SESSION_FILE" ] || echo "Session active"
+    [ ! -s "$HIST_FILE" ] || tail -n 10 "$HIST_FILE"
+    [ ! -s "$GUARD_LOG" ] || tail -n 25 "$GUARD_LOG"
+    return 0
+}
+
+start_service() {
+    local i
+    if disabled; then echo "Disabled or pending removal; see guard-status"; return 1; fi
+    if [ "$(getprop sys.boot_completed)" != 1 ] || [ -n "$(getprop sys.shutdown.requested)" ]; then
+        echo "Android is booting or shutting down"
+        return 1
+    fi
+    if ! watchdog_alive; then
+        if daemons_running; then echo "Unsupervised daemons; use restart"; return 1; fi
+        rm -f "$MANUAL_STOP_FILE" || return 1
+        setsid "$BB" sh "$MODDIR/service.sh" manual </dev/null >/dev/null 2>&1 8>&- &
+    fi
+    i=0
+    while [ "$i" -lt 15 ]; do
+        if watchdog_alive && [ -s "$SESSION_FILE" ] && check_health; then
+            echo "Supervisor active (PID $WPID). See guard-status for the 60s check."
+            return 0
+        fi
+        sleep 1
+        i=$((i+1))
+    done
+    echo "Not ready within 15s; see guard-status"
+    return 1
+}
+
+stop_service() {
+    local i
+    touch "$MANUAL_STOP_FILE" || return 1
+    if watchdog_alive; then kill -TERM "$WPID" 2>/dev/null || :; fi
+    # Wait until the old supervisor and its shutdown handler are both gone.
+    exec 7>"$WATCHDOG_LOCK" || return 1
+    i=0
+    until flock -n 7; do
+        if [ "$i" -ge 15 ]; then echo "Stop still pending"; return 1; fi
+        sleep 1
+        i=$((i+1))
+    done
+    if daemons_running; then stop_daemons || return 1; fi
+    rm -f "$HB_FILE"
+    mark_clean
+    exec 7>&-
+    echo "Stopped"
 }
 
 case "$1" in
-    start)
-        mkdir -p "$TMP_DIR" "$STATE_DIR"
-        rm -f "$MANUAL_STOP_FILE" "$HB_FILE"
-        if ! pidof oscam >/dev/null 2>&1; then
-            "$OSCAM_BIN" -b -c "$CONF_DIR" -t "$TMP_DIR"
-            sleep 2
-        fi
-        if ! pidof mtal_dvbapi_bridge >/dev/null 2>&1; then
-            "$BRIDGE_BIN" --daemon --host 127.0.0.1 --port 9001 \
-                --log "$OSCAM_DIR/bridge.log" --max-log-kb 512 \
-                --heartbeat "$HB_FILE"
-            sleep 1
-        fi
-        "$0" status
+    start|stop|restart|guard-reset)
+        exec 8>"$CONTROL_LOCK" || exit 1
+        flock -n 8 || { echo "Another control operation is running"; exit 1; }
         ;;
-    stop)
-        mkdir -p "$STATE_DIR"
-        touch "$MANUAL_STOP_FILE"
-        if [ -f "$WATCHDOG_PID_FILE" ]; then
-            WPID=$(cat "$WATCHDOG_PID_FILE" 2>/dev/null)
-            [ -n "$WPID" ] && kill "$WPID" 2>/dev/null || true
-            rm -f "$WATCHDOG_PID_FILE"
-        fi
-        for p in $(pidof mtal_dvbapi_bridge 2>/dev/null); do kill "$p" 2>/dev/null || true; done
-        for p in $(pidof oscam 2>/dev/null); do kill "$p" 2>/dev/null || true; done
-        sleep 1
-        rm -f "$HB_FILE" "$SESSION_FILE"
-        touch "$CLEAN_FILE"
-        "$0" status
-        ;;
-    status)
-        echo "=== Processes ==="
-        ps -A | grep -E 'oscam|mtal_dvbapi' | grep -v grep || echo "  (none running)"
-        echo "=== Ports ==="
-        netstat -tln 2>/dev/null | grep -E '8888|9001' || echo "  (ports 8888/9001 closed)"
-        echo "=== Bridge RAM Heartbeat ==="
-        if [ -f "$HB_FILE" ]; then
-            read HB_MONO HB_PID HB_CONN < "$HB_FILE" 2>/dev/null
-            NOW_M=$(get_mono_sec)
-            AGE=$((NOW_M - HB_MONO))
-            echo "  pid=$HB_PID connected=$HB_CONN age=${AGE}s (mono=$HB_MONO)"
-        else
-            echo "  (no heartbeat file)"
-        fi
-        ;;
-    health-check)
-        ERR=""
-        pidof oscam >/dev/null 2>&1 || ERR="oscam not running"
-        [ -z "$ERR" ] && { grep -q ':2329 .* 0A ' /proc/net/tcp 2>/dev/null || ERR="port 9001 not listening"; }
-        [ -z "$ERR" ] && { grep -q ':22B8 .* 0A ' /proc/net/tcp 2>/dev/null || ERR="port 8888 not listening"; }
-        [ -z "$ERR" ] && { pidof mtal_dvbapi_bridge >/dev/null 2>&1 || ERR="mtal_dvbapi_bridge not running"; }
-        if [ -z "$ERR" ]; then
-            if [ ! -f "$HB_FILE" ]; then
-                ERR="heartbeat missing"
-            else
-                read HB_MONO HB_PID HB_CONN < "$HB_FILE" 2>/dev/null
-                NOW_M=$(get_mono_sec)
-                AGE=$((NOW_M - HB_MONO))
-                if [ "$AGE" -gt 45 ]; then
-                    ERR="bridge heartbeat stale (${AGE}s)"
-                elif [ "$HB_CONN" != "1" ]; then
-                    ERR="bridge disconnected from OSCam"
-                fi
-            fi
-        fi
-        PWR=$(dumpsys power 2>/dev/null | grep -E 'mWakefulness=|Display Power:' | head -n 2 | tr '\n' ' ')
-        if [ -z "$ERR" ]; then
-            echo "HEALTHY (hb_age=${AGE}s, power: $PWR)"
-            exit 0
-        else
-            echo "UNHEALTHY: $ERR (power: $PWR)"
+esac
+case "$1" in
+    start) start_service ;;
+    stop) stop_service ;;
+    restart) stop_service && start_service ;;
+    status) status ;;
+    health-check) health ;;
+    guard-status) guard_status ;;
+    guard-reset)
+        exec 7>"$WATCHDOG_LOCK" || exit 1
+        if ! flock -n 7 || daemons_running || [ -f "$MODDIR/remove" ]; then
+            echo "Stop the service first and check for pending removal"
             exit 1
         fi
-        ;;
-    guard-status)
-        echo "=== Magisk Autostart Module ==="
-        if [ -d "$MODDIR" ]; then
-            if [ -f "$MODDIR/disable" ]; then
-                echo "  installed: YES | state: DISABLED (fail-safe or manual)"
-            else
-                echo "  installed: YES | state: ENABLED"
-            fi
-            echo "  boot_attempts: $(cat "$MODDIR/boot_attempts" 2>/dev/null || echo 0)"
-        else
-            echo "  installed: NO (manual mode)"
-        fi
-        echo "=== Crash / Session Guard State ==="
-        echo "  session.active : $(cat "$SESSION_FILE" 2>/dev/null || echo '(none)')"
-        echo "  unclean_streak : $(cat "$STREAK_FILE" 2>/dev/null || echo 0)"
-        echo "  watchdog_pid   : $(cat "$WATCHDOG_PID_FILE" 2>/dev/null || echo '(none)')"
-        echo "=== Recent Unclean Reboots ==="
-        tail -n 10 "$HIST_FILE" 2>/dev/null || echo "  (none)"
-        echo "=== guard.log (tail 25) ==="
-        tail -n 25 "$GUARD_LOG" 2>/dev/null || echo "  (no guard.log)"
-        ;;
-    guard-reset)
-        rm -f "$MODDIR/disable" "$MODDIR/boot_attempts" "$SESSION_FILE" "$MANUAL_STOP_FILE" "$STREAK_FILE" "$HIST_FILE" 2>/dev/null
-        echo "[$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)] [ctl] Manual guard-reset executed — autostart re-enabled" >> "$GUARD_LOG"
+        rm -f "$MODDIR/disable" "$COUNT_FILE" "$STREAK_FILE" "$HIST_FILE" "$SESSION_FILE" "$CLEAN_FILE" || exit 1
+        guard_log "Guard manually reset; ready for start or reboot"
         sync
-        echo "Guard counters cleared and module re-enabled (if installed)."
-        "$0" guard-status
+        guard_status
         ;;
-    dump-pids)
-        "$BRIDGE_BIN" --dump-pids
-        ;;
+    dump-pids) "$BRIDGE_BIN" --dump-pids ;;
     logs)
-        echo "=== bridge.log (tail 25) ==="
-        tail -n 25 "$OSCAM_DIR/bridge.log" 2>/dev/null || echo "  (no bridge.log)"
-        echo "=== oscam.log (tail 25) ==="
-        tail -n 25 "$OSCAM_DIR/oscam.log" 2>/dev/null || echo "  (no oscam.log)"
+        # Old bridge and OSCam logs can include confidential data.
+        guard_status
+        for f in "$OSCAM_DIR/bridge.log" "$OSCAM_DIR/oscam.log"; do
+            [ ! -f "$f" ] || echo "${f##*/}: $(wc -l < "$f") lines"
+        done
         ;;
-    *)
-        echo "Usage: $0 {start|stop|status|health-check|guard-status|guard-reset|dump-pids|logs}"
-        exit 1
-        ;;
+    *) echo "Usage: $0 {start|stop|restart|status|health-check|guard-status|guard-reset|dump-pids|logs}"; exit 1 ;;
 esac

@@ -1,0 +1,15 @@
+#!/data/adb/magisk/busybox sh
+[ "$$" = 1 ] && [ -f /test-vm-only ] && [ ! -e /dev/mtal ] || exit 78
+BB=/data/adb/magisk/busybox
+export PATH=/bin:/system/bin:/sbin
+export ANDROID_ROOT=/system ANDROID_DATA=/data ASH_STANDALONE=1
+"$BB" --install -s /bin
+"$BB" mount -t proc proc /proc
+"$BB" mount -t sysfs sys /sys
+"$BB" mkdir -p /dev/socket /dev/__properties__ /dev/pts /data/local/tmp /data/misc /system/etc
+"$BB" ln -sf /proc/self/fd /dev/fd
+"$BB" ifconfig lo 127.0.0.1 up
+"$BB" uname -a
+"$BB" sh /run-test
+echo "TEST RESULT $?"
+echo b > /proc/sysrq-trigger

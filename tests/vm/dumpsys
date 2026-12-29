@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ -f /tmp/asleep ]; then
+echo '  mWakefulness=Asleep'
+echo 'Display Power: state=OFF'
+else
+echo '  mWakefulness=Awake'
+echo 'Display Power: state=ON'
+fi

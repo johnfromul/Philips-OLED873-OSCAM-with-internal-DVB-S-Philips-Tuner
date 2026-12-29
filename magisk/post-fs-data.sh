@@ -6,32 +6,10 @@
 #      (3 unexpected reboots in 24h OR 3 consecutive unclean sessions -> auto-disable)
 
 MODDIR=${0%/*}
-OSCAM_DIR="/data/adb/oscam"
-STATE_DIR="$OSCAM_DIR/state"
-COUNT_FILE="$MODDIR/boot_attempts"
-SESSION_FILE="$STATE_DIR/session.active"
-CLEAN_FILE="$STATE_DIR/clean_shutdown"
-STREAK_FILE="$STATE_DIR/unclean_streak"
-HIST_FILE="$STATE_DIR/unclean_reboots.log"
-GUARD_LOG="$OSCAM_DIR/guard.log"
-
-mkdir -p "$STATE_DIR"
-
-guard_log() {
-    if [ -f "$GUARD_LOG" ]; then
-        SZ=$(wc -c < "$GUARD_LOG" 2>/dev/null)
-        case "$SZ" in ''|*[!0-9]*) SZ=0 ;; esac
-        if [ "$SZ" -ge 65536 ]; then
-            mv -f "$GUARD_LOG" "${GUARD_LOG}.prev" 2>/dev/null
-        fi
-    fi
-    echo "[$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)] [post-fs-data] $*" >> "$GUARD_LOG"
-}
-
-# If already disabled, do nothing
-if [ -f "$MODDIR/disable" ]; then
-    exit 0
-fi
+ORIGIN=post-fs-data
+. "$MODDIR/common.sh" || exit 1
+disabled && exit 0
+mkdir -p "$STATE_DIR" || exit 1
 
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 NOW_EPOCH=$(date +%s 2>/dev/null)
@@ -42,7 +20,7 @@ COLD_REASON=$(getprop persist.sys.ColdBootReason 2>/dev/null)
 ATTEMPTS=0
 if [ -f "$COUNT_FILE" ]; then
     ATTEMPTS=$(cat "$COUNT_FILE" 2>/dev/null)
-    case "$ATTEMPTS" in ''|*[!0-9]*) ATTEMPTS=0 ;; esac
+    valid_number "$ATTEMPTS" || ATTEMPTS=0
 fi
 
 if [ "$ATTEMPTS" -ge 2 ]; then
@@ -54,20 +32,19 @@ if [ "$ATTEMPTS" -ge 2 ]; then
 fi
 
 # 2. Check clean shutdown vs unexpected reboot from previous active session
-if [ -f "$CLEAN_FILE" ]; then
-    rm -f "$CLEAN_FILE"
-    echo 0 > "$STREAK_FILE"
+if [ -f "$CLEAN_FILE" ] || [ ! -s "$SESSION_FILE" ]; then
+    rm -f "$CLEAN_FILE" "$SESSION_FILE" "$STREAK_FILE"
 fi
 
 if [ -f "$SESSION_FILE" ]; then
     read PREV_BOOT PREV_EPOCH < "$SESSION_FILE" 2>/dev/null
-    if [ -n "$PREV_BOOT" ] && [ "$PREV_BOOT" != "$BOOT_ID" ]; then
+    if [ -n "$BOOT_ID" ] && [ -n "$PREV_BOOT" ] && [ "$PREV_BOOT" != "$BOOT_ID" ]; then
         rm -f "$SESSION_FILE"
 
         STREAK=0
         if [ -f "$STREAK_FILE" ]; then
             STREAK=$(cat "$STREAK_FILE" 2>/dev/null)
-            case "$STREAK" in ''|*[!0-9]*) STREAK=0 ;; esac
+            valid_number "$STREAK" || STREAK=0
         fi
         STREAK=$((STREAK + 1))
         echo "$STREAK" > "$STREAK_FILE"
@@ -86,7 +63,7 @@ if [ -f "$SESSION_FILE" ]; then
                 case "$EV_EPOCH" in
                     ''|*[!0-9]*) continue ;;
                 esac
-                if [ "$EV_EPOCH" -ge "$CUTOFF" ]; then
+                if [ "$EV_EPOCH" -ge "$CUTOFF" ] && [ "$EV_EPOCH" -le "$NOW_EPOCH" ]; then
                     RECENT_24H=$((RECENT_24H + 1))
                 fi
             done < "$HIST_FILE"
@@ -104,6 +81,9 @@ if [ -f "$SESSION_FILE" ]; then
     fi
 fi
 
-# 3. Arm boot_attempts for this boot (cleared by service.sh ONLY after 60s soak window)
-echo $((ATTEMPTS + 1)) > "$COUNT_FILE"
+# 3. Arm boot_attempts for this boot (cleared after the startup check or an orderly stop)
+echo $((ATTEMPTS + 1)) > "$COUNT_FILE.new" && mv -f "$COUNT_FILE.new" "$COUNT_FILE" || {
+    touch "$MODDIR/disable"
+    guard_log "Cannot persist boot counter; disabling autostart"
+}
 sync

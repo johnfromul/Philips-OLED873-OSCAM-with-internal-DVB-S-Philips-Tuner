@@ -7,7 +7,7 @@ Use a checkout of the desired tag. The recorded host is Apple Silicon macOS with
 From the checkout root, set `TAG` to the checked-out release. These commands use the GitHub CLI.
 
 ```sh
-TAG=v1.1
+TAG=v1.2
 mkdir -p build/downloads
 gh release download "$TAG" --dir build/downloads
 (cd build/downloads && shasum -a 256 -c SHA256SUMS)
@@ -31,12 +31,13 @@ cp build/downloads/oscam bin/oscam
 chmod 755 bin/oscam
 python3 tools/build.py
 cmp bin/mtal_dvbapi_bridge build/downloads/mtal_dvbapi_bridge
+python3 tests/test_release.py
 ```
 
 The release packager pins the original OSCam executable and stock templates. Keep private settings outside the checkout. The bridge is compiled with `armv7a-linux-androideabi21-clang` and stripped with `llvm-strip`. Binary outputs stay outside version control.
 
-The original v1.1 ZIP is preserved byte for byte as a release asset. Repacking it changes ZIP metadata. Compare the extracted files when checking a rebuild.
+The original v1.2 ZIP is preserved byte for byte as a release asset. Repacking it changes ZIP metadata. Compare the extracted files when checking a rebuild.
 
 ## Archive and English editions
 
-The unsuffixed Magisk ZIP preserves the original build. The English checkout translates the first two comment lines of each of the inactive `oscam.server` and `oscam.dvbapi` examples. The matching package is published with the suffix `-en.zip`. Runtime settings are identical. The build tool writes its output without the suffix, so keep the original download under `build/downloads` for comparison.
+The unsuffixed Magisk ZIP preserves the original build. The English checkout translates the first two comment lines of each of the inactive `oscam.server` and `oscam.dvbapi` examples. The matching package is published with the suffix `-en.zip`. The generated v1.2 manifest reflects the new comment bytes. Runtime settings are identical. The build tool writes its output without the suffix, so keep the original download under `build/downloads` for comparison.

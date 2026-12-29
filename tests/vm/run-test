@@ -1,0 +1,96 @@
+#!/bin/sh
+# QEMU RAM disk only. Do not run on a TV.
+[ -f /test-vm-only ] && [ -f /pkg.zip ] && [ ! -e /dev/mtal ] || exit 78
+. /setup
+fail() {
+    echo "FAILED $*"
+    cat "$BASE/guard.log"
+    for desc in /proc/[0-9]*/fd/*; do
+        if [ "$(readlink "$desc")" = /dev/.oscam_watchdog.lock ]; then
+            echo "$desc"
+            tr '\0' ' ' < "$(dirname "$(dirname "$desc")")/cmdline"
+            echo
+        fi
+    done
+    exit 1
+}
+log_until() {
+    left="$2"
+    until grep -Fq "$1" "$BASE/guard.log" 2>/dev/null; do
+        [ "$left" -gt 0 ] || fail "timeout $1"
+        sleep 2
+        left=$((left-2))
+    done
+    echo "PASS: $1"
+}
+log_until '60s soak PASSED' 104
+[ ! -e "$MODPATH/boot_attempts" ] || fail "boot counter"
+"$CTL" status || fail status
+[ -s "$BASE/state/session.active" ] && [ ! -e "$BASE/state/clean_shutdown" ] || fail session
+cmp /old.conf "$BASE/state/oscam.conf.pre-v1.2" || fail "local backup"
+grep -q '^# Test sentinel$' "$BASE/conf/oscam.server" || fail "server changed"
+grep -q '^# User sentinel$' "$BASE/conf/oscam.user" || fail "user changed"
+grep -q '^# Preference sentinel$' "$BASE/conf/oscam.dvbapi" || fail "dvbapi preferences changed"
+sed -n '/^\[webif\]/,$p' /old.conf > /tmp/oldweb
+sed -n '/^\[webif\]/,$p' "$BASE/conf/oscam.conf" | cmp /tmp/oldweb - || fail "WebIf changed"
+cp "$BASE/conf/oscam.conf" /tmp/migrated
+first=$(cat /dev/.oscam_watchdog.pid)
+"$CTL" start || fail "second start"
+[ "$(cat /dev/.oscam_watchdog.pid)" = "$first" ] || fail duplicate
+"$CTL" guard-reset && fail "active reset"
+touch /tmp/asleep
+log_until 'Standby; health checks paused' 45
+kill -STOP $(pidof mtal_dvbapi_bridge)
+sleep 48
+"$CTL" health-check && fail "frozen bridge deemed healthy"
+[ ! -f "$MODPATH/disable" ] || fail standby
+rm /tmp/asleep
+log_until "60s grace" 44
+sleep 34
+grep -q 'Health strike' "$BASE/guard.log" && fail "premature strike"
+kill -CONT $(pidof mtal_dvbapi_bridge)
+sleep 28
+"$CTL" health-check || fail wake
+grep -q 'Health strike' "$BASE/guard.log" && fail "unexpected strike"
+echo "PASS: standby, recovery and grace"
+kill -TERM $(pidof mtal_dvbapi_bridge)
+log_until 'Health strike 1/3' 44
+log_until 'Health strike 2/3' 44
+log_until 'FAIL-SAFE DISABLE' 44
+sleep 9
+[ -e "$MODPATH/disable" ] && [ ! -e /dev/.oscam_watchdog.pid ] && [ ! -e "$BASE/state/session.active" ] || fail "disable markers"
+pidof oscam && fail "running after disable"
+"$CTL" start && fail "start when disabled"
+"$CTL" guard-reset || fail "guard reset"
+"$CTL" start || fail "start after reset"
+"$CTL" restart || fail "manual restart"
+"$CTL" health-check || fail "manual health"
+cmp /tmp/migrated "$BASE/conf/oscam.conf" || fail "repeated migration"
+cmp /old.conf "$BASE/state/oscam.conf.pre-v1.2" || fail "backup replaced"
+[ -s "$BASE/state/session.active" ] && [ ! -e "$BASE/state/clean_shutdown" ] || fail "manual session"
+"$CTL" stop || fail stop
+[ -e "$BASE/state/clean_shutdown" ] && [ ! -e /dev/.oscam_watchdog.pid ] && [ ! -e "$BASE/state/session.active" ] || fail "manual cleanup"
+"$CTL" guard-status
+echo "PASS: stop, guard reset, start and restart"
+mv "$BASE" /tmp/saved-upgrade
+rm -f /dev/.oscam_manual_stop
+"$BB" sh "$MODPATH/post-fs-data.sh"
+"$BB" sh "$MODPATH/service.sh" &
+log_until "60s soak PASSED" 104
+"$CTL" health-check || fail "fresh start"
+[ ! -e "$BASE/state/oscam.conf.pre-v1.2" ] || fail "unnecessary backup"
+cmp "$MODPATH/conf/oscam.conf" "$BASE/conf/oscam.conf" || fail "fresh config"
+before=$(cut -d. -f1 /proc/uptime)
+"$CTL" stop || fail "fresh stop"
+after=$(cut -d. -f1 /proc/uptime)
+echo "Fresh stop took $((after-before))s"
+[ $((after-before)) -lt 10 ] || fail "stop waiting for sleep"
+echo "PASS: fresh installation"
+# A damaged payload must fail before touching any runtime file.
+echo damaged >> "$MODPATH/bin/mtal_dvbapi_bridge"
+rm -f /dev/.oscam_manual_stop
+"$BB" sh "$MODPATH/service.sh" manual && fail "accepted damaged file"
+pidof oscam && fail "daemon started on damaged payload"
+cmp "$BASE/bin/mtal_dvbapi_bridge" /tmp/saved-upgrade/bin/mtal_dvbapi_bridge || fail "overwrote good runtime"
+echo "PASS: damaged archive payload blocked"
+echo "PASS: all VM scenarios"
