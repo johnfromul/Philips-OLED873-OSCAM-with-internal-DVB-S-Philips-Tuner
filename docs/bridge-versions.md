@@ -5,7 +5,8 @@ Both versions use OSCam 2.26.12-12099, Magisk ID `oscam_tpm171e` and the ARMv7 A
 | Detail | [v1.1](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.1) | [v1.2](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.2) |
 | --- | --- | --- |
 | Magisk version code | 2 | 3 |
-| Hardware playback | Owner-confirmed | Pending |
+| Startup on the OLED873 | Passed after reboot | Passed after upgrade and reboot |
+| Picture, sound and wake on the OLED873 | Owner-confirmed | Awaiting owner confirmation |
 | Internal listener | All IPv4 interfaces on the reference TV | `127.0.0.1:9001` |
 | Heartbeat | `CLOCK_MONOTONIC` compared with boot time | `CLOCK_BOOTTIME` matched to `/proc/uptime` |
 | Manual start | Starts daemons only | Restores session and watchdog |

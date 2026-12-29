@@ -1,5 +1,21 @@
 # Validation record
 
+## v1.2 on the reference OLED873
+
+On 29 December 2026 the reference Philips 65OLED873/12 was upgraded in place from v1.1 using Magisk 25.2 and the [original v1.2 ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip). Its SHA-256 matched the [published checksum](v1.2-SHA256SUMS). The TV rebooted once to activate the update.
+
+| Check | Observation on the TV |
+| --- | --- |
+| Installed version | The active module reported `v1.2`, version code `3`. The payload manifest passed. The running OSCam and bridge executables and the installed control script matched the release hashes. |
+| Configuration | The reader, user and preference files matched their private backups byte for byte. Only `serverip` in the `[dvbapi]` section of `oscam.conf` changed. WebIf settings were preserved. |
+| Startup and supervision | The current boot recorded `60s soak PASSED`. The session was active, the boot counter returned to zero and subsequent checks reported `HEALTHY`. |
+| Network | DVBAPI listened on `127.0.0.1:9001`. A separate computer on the permitted LAN received HTTP 200 from WebIf on port 8888. |
+| Standby | About 33 minutes after startup, a status check reported `power=standby` with the same bridge and watchdog processes. |
+
+During startup, OSCam reported `Network is unreachable` before the bridge made one automatic retry. Communication resumed once the network became available. No further bridge warnings or errors appeared during the observation period.
+
+These checks establish service health after an upgrade. Picture and sound quality, wake from extended standby, a clean installation on physical hardware and long-term stability remain unverified for v1.2. The test did not establish the cause of the earlier unexpected TV restart or whether the update prevents it.
+
 ## v1.1 on the reference OLED873
 
 On 29 December 2026 the owner reported smooth picture and sound, successful standby and wake, and successful operation after a restart. The [prerequisites](prerequisites.md) describe the target platform.
@@ -8,11 +24,11 @@ A read-only check on the running TV found both daemons, a live watchdog, an acti
 
 The ARMv7 bridge rebuilt with NDK r30 matched the installed bridge byte for byte. The original module SHA-256 is `786711ab73da4e5a09fd1bf89deda34fcdeb090cea2efd8fbc22188b8ca14444`.
 
-## Scope of the evidence
+### Scope of the v1.1 evidence
 
 The physical standby test does not prove that the kernel entered deep suspend. A separate simulation reproduced a false stale-heartbeat decision with a clock offset of 46 seconds. No physical failure was induced on the TV. Other firmware, extended uptime and simultaneous tuner use require independent validation.
 
-## v1.2 release checks
+## v1.2 regression and virtual-machine tests
 
 The [offline regression suite](../tests/test_release.py) passed all 12 tests against the original and English package builds. The tests cover the ZIP, manifest, file modes, configuration migration, boot history, log rotation, heartbeat validation and a suspend gap during initial observation. The actual heartbeat writer was compiled against a simulated clock with offsets up to eight hours.
 

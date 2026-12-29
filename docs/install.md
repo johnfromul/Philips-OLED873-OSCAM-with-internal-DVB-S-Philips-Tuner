@@ -1,13 +1,13 @@
 # Installing v1.2 or upgrading from v1.1
 
-Check the [TV model, firmware and prerequisites](prerequisites.md). The reference TV currently has a hardware-tested v1.1 baseline. v1.2 has passed software and virtual-machine tests. A physical v1.2 installation is still pending.
+Check the [TV model, firmware and prerequisites](prerequisites.md). The reference OLED873 passed the startup checks after an in-place upgrade from v1.1 to v1.2 and a reboot. The [validation record](validation.md) separates the TV results from the clean installation tested in the ARM virtual machine. For agent-assisted work, start with [AGENTS.md](../AGENTS.md).
 
 ## Choose a file
 
 | Download | Intended use |
 | --- | --- |
 | [v1.2 English Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2-en.zip) | English comments in the two inactive example templates |
-| [Original v1.2 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip) | Exact package used for the ARM VM test |
+| [Original v1.2 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip) | Exact package used for the OLED873 upgrade and the ARM VM test |
 | [Original v1.1 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.1/oscam_tpm171e_magisk_v1.1.zip) | Hardware-tested rollback image with [known limitations](bridge-versions.md) |
 | [All assets](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.2) | Separate executables, control script, runtime tarball, matching OSCam source and SHA-256 manifest |
 

@@ -2,18 +2,20 @@
 
 A native ARMv7 bridge for the **Philips 65OLED873/12**, its internal DVB-S tuner and the original **Philips Play TV** application. The TV continues to tune channels and play picture and sound. A Magisk module starts OSCam and the MediaTek bridge after Android boots and supervises them across standby.
 
-**Two validation levels.** The owner confirmed smooth picture and sound, standby, wake and reboot on **v1.1**. The **v1.2** release passed local regression and ARM virtual-machine tests. A physical TV test of v1.2 is still pending.
+**The reference OLED873 successfully upgraded from v1.1 to v1.2.** After a reboot, both services started and passed the 60-second startup check. The watchdog continued monitoring them. WebIf responded from the LAN, and the internal DVBAPI listener was limited to `127.0.0.1:9001`.
+
+The owner confirmed smooth picture and sound, standby, wake and restart on **v1.1**. Picture, sound and wake from extended standby still need owner confirmation on **v1.2**. See the [TV and lab results](docs/validation.md).
 
 ## Bridge builds
 
 | Release | What changed | Evidence |
 | --- | --- | --- |
-| [v1.2](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.2) | Loopback-only DVBAPI, suspend-aware heartbeat, supervised manual restart and reduced logging | 12 regression tests and an ARM VM with a simulated idle tuner |
+| [v1.2](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.2) | Loopback-only DVBAPI, suspend-aware heartbeat, supervised manual restart and reduced logging | OLED873 upgrade and startup checks, 12 regression tests and an ARM VM with a simulated idle tuner |
 | [v1.1](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/tag/v1.1) | Original Magisk startup, boot guard and native bridge | Owner-tested playback on the OLED873. Sensitive logging and a wildcard listener are known limitations. |
 
-[English v1.2 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2-en.zip) · [Original VM-tested ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip) · [ARMv7 runtime bundle](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/Philips-OLED873-v1.2-armeabi-v7a.tar.gz) · [SHA-256 checksums](docs/v1.2-SHA256SUMS) · [Release history](docs/bridge-versions.md)
+[Original v1.2 Magisk ZIP tested on the TV](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2.zip) · [English v1.2 Magisk ZIP](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/oscam_tpm171e_magisk_v1.2-en.zip) · [ARMv7 runtime bundle](https://github.com/johnfromul/Philips-OLED873-OSCAM-with-internal-DVB-S-Philips-Tuner/releases/download/v1.2/Philips-OLED873-v1.2-armeabi-v7a.tar.gz) · [SHA-256 checksums](docs/v1.2-SHA256SUMS) · [Release history](docs/bridge-versions.md)
 
-The Magisk ZIP includes both executables, the control script and the configuration templates. For a standard installation, **choose one Magisk ZIP**. The runtime bundle contains the bare executables and control script for inspection or comparison. GitHub's automatic source archives are for developers.
+**Choose one Magisk ZIP.** Each includes OSCam, the bridge, the control script, the startup scripts and configuration templates. The English edition changes only comments in two templates and their manifest entries. Verify the checksum for the exact file you download. The runtime bundle and GitHub source archives are for developers.
 
 ## Target platform
 
@@ -34,6 +36,10 @@ This is an experimental, firmware-specific integration. Start with a working tun
 The [OLED909 project](https://github.com/johnfromul/Philips-OLED909-OSCAM-with-internal-DVB-S-Philips-Tuner) targets a different Android version and MediaTek interface. Its binaries are incompatible with this setup. Other firmware, picture-in-picture and simultaneous recording have not been validated.
 
 ## Procedure
+
+**Upgrading an existing TV?** Back up the private configuration first. The installer preserves existing reader, user and WebIf settings. **Starting from a clean TV?** The public packages contain no active reader. After a factory reset, you will need your own private settings and a working Magisk installation again.
+
+For an agent-assisted installation, give the agent [AGENTS.md](AGENTS.md) and identify the intended TV. The guide covers device selection, backups, package verification, checks after reboot and recovery.
 
 1. [Check the TV, firmware and prerequisites](docs/prerequisites.md).
 2. [Install the Magisk module or upgrade an existing installation](docs/install.md).
